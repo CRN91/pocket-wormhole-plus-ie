@@ -439,6 +439,7 @@ abstract class AbstractCrew(
             // we need to call out when that happens.
             if (currentAction != Action.DYING) {
                 onStartedDying()
+                game.achievementTracker.onCrewStartedDying(this)
             }
 
             if (!hasDyingAnimation) {
@@ -701,6 +702,7 @@ abstract class AbstractCrew(
 
                 if (enemyToAttack!!.health <= 0f && !enemyWasDying) {
                     onKilledCrew(enemyToAttack!!)
+                    game.achievementTracker.onCrewKilledCrew(this, enemyToAttack!!)
                 }
             }, {
                 // If we're punching someone always attack them, otherwise pick
@@ -1720,6 +1722,11 @@ abstract class AbstractCrew(
         if (stunTimer > 0f)
             SaveUtil.addAttrFloat(elem, "stun", stunTimer)
 
+        // Vanilla saves a crystal's Lockdown recharge too (CrystalAlien::
+        // SaveState), so reloading doesn't hand out a free Lockdown.
+        if (lockdownCooldown > 0f)
+            SaveUtil.addAttrFloat(elem, "lockdownCooldown", lockdownCooldown)
+
         if (pathingTarget != null) {
             SaveUtil.addRoomPoint(elem, "pathingTarget", pathingTarget!!)
         }
@@ -1803,6 +1810,7 @@ abstract class AbstractCrew(
         health = SaveUtil.getAttrFloat(elem, "health")
         currentAction = Action.valueOf(SaveUtil.getAttr(elem, "action"))
         stunTimer = elem.getAttributeValue("stun")?.toFloatOrNull() ?: 0f
+        lockdownCooldown = elem.getAttributeValue("lockdownCooldown")?.toFloatOrNull() ?: 0f
 
         if (elem.getChild("pathingTarget") != null) {
             pathingTarget = SaveUtil.getRoomPoint(elem, "pathingTarget", room.ship)

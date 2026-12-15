@@ -8,13 +8,13 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        // Pocket Wormhole+ IE installs alongside the official app and Pocket Wormhole+.
-        applicationId = "com.pocketwormhole.android.plus.ie"
+        // Pocket Wormhole+ installs alongside the official app.
+        applicationId = "com.pocketwormhole.android.plus"
         minSdk = 26
         targetSdk = 34
         // Upstream's versionCode * 100 + the Plus release on top of it.
-        versionCode = 1241
-        versionName = "0.2.7-plus.41-ie"
+        versionCode = 1243
+        versionName = "0.2.7-plus.43"
     }
 
     // Release signing is opt-in via Gradle properties (kept out of the repo):

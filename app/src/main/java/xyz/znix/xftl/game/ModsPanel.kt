@@ -54,6 +54,9 @@ class ModsPanel(
 
     init {
         reload()
+        // Shown once, the first time the panel opens after the failed start.
+        ModManager.startupError?.let { setStatus(it, true) }
+        ModManager.startupError = null
     }
 
     private fun reload() {
@@ -111,6 +114,14 @@ class ModsPanel(
             val nameColour = if (mod.enabled) Constants.SECTOR_CUTOUT_TEXT else DISABLED_TEXT
             drawName(X + 24, rowY + 32, info?.title ?: mod.name, nameColour)
             hits += Hit(X + 12, rowY, NAME_W + 24, ROW_H - 4) { showDetails(mod.name, info) }
+
+            // Load order, like Slipstream's list: later mods win.
+            val index = firstRow + row
+            val upX = X + W - 24 - DELETE_W - 12 - TOGGLE_W - 12 - ARROW_W * 2 - 6
+            arrowButton(g, mouseX, mouseY, upX, rowY + 4, true, index > 0) { moveMod(mod.name, -1) }
+            arrowButton(g, mouseX, mouseY, upX + ARROW_W + 6, rowY + 4, false, index < mods.size - 1) {
+                moveMod(mod.name, 1)
+            }
 
             val onX = X + W - 24 - DELETE_W - 12 - TOGGLE_W
             button(
@@ -275,6 +286,41 @@ class ModsPanel(
             hits += Hit(x, y, w, h, action)
     }
 
+    /** A small button with a triangle pointing up or down. */
+    private fun arrowButton(
+        g: Graphics, mouseX: Int, mouseY: Int, x: Int, y: Int, up: Boolean, enabled: Boolean,
+        action: () -> Unit
+    ) {
+        val h = ROW_H - 12
+        button(g, mouseX, mouseY, x, y, ARROW_W, h, "", false, enabled, action)
+        val hovering = enabled && mouseX in x until x + ARROW_W && mouseY in y until y + h
+        g.colour = when {
+            // Much dimmer than DISABLED_TEXT, so the first row's up and the
+            // last row's down read as unusable at a glance.
+            !enabled -> ARROW_DISABLED
+            hovering -> Constants.UI_BUTTON_HOVER
+            else -> Constants.SECTOR_CUTOUT_TEXT
+        }
+        val size = 8
+        val cx = x + ARROW_W / 2
+        val top = y + (h - size) / 2
+        for (i in 0 until size) {
+            val half = if (up) i else size - 1 - i
+            g.fillRect(cx - half - 1, top + i, half * 2 + 2, 1)
+        }
+    }
+
+    private fun moveMod(name: String, by: Int) {
+        ModManager.move(name, by)
+        changed = true
+        confirmDelete = null
+        reload()
+        // Keep the moved mod on screen when it crosses a page edge.
+        val at = mods.indexOfFirst { it.name == name }
+        if (at >= 0 && at < firstRow) firstRow = at
+        if (at >= firstRow + rows) firstRow = at - rows + 1
+    }
+
     private fun addMod() {
         val import = modImport ?: return
         confirmDelete = null
@@ -331,7 +377,8 @@ class ModsPanel(
         private const val ROW_H = 48
         private const val TOGGLE_W = 80
         private const val DELETE_W = 140
-        private const val NAME_W = W - 24 - 24 - TOGGLE_W - 12 - DELETE_W - 24
+        private const val ARROW_W = 40
+        private const val NAME_W = W - 24 - 24 - TOGGLE_W - 12 - DELETE_W - 12 - ARROW_W * 2 - 6 - 24
 
         private val DIM = Colour(0, 0, 0, 160)
         private val BACKGROUND = Colour(32, 46, 51, 250)
@@ -339,5 +386,6 @@ class ModsPanel(
         private val ROW_B = Colour(39, 54, 60, 255)
         private val BUTTON_HOVER_FILL = Colour(55, 78, 86, 255)
         private val DISABLED_TEXT = Colour(205, 216, 212)
+        private val ARROW_DISABLED = Colour(90, 110, 116)
     }
 }

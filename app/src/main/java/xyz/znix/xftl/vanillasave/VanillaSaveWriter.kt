@@ -2,6 +2,7 @@ package xyz.znix.xftl.vanillasave
 
 import xyz.znix.xftl.environment.AsteroidEnvironment
 import xyz.znix.xftl.Ship
+import xyz.znix.xftl.crew.AbstractCrew
 import xyz.znix.xftl.crew.LivingCrew
 import xyz.znix.xftl.crew.Skill
 import xyz.znix.xftl.drones.CombatDrone
@@ -74,8 +75,7 @@ object VanillaSaveWriter {
         w.int(game.scoreBeaconsVisited)
         w.int(game.scoreScrapCollected)
         w.int(game.scoreCrewHired)
-        val displayText = shipDisplayText(player)
-        w.string(if (displayText != null) game.translator[displayText] else player.name)
+        w.string(player.displayTitle(game.translator))
         w.string(player.name)
         w.int(sector.sectorNumber + 1)
         w.int(0) // unknown_beta
@@ -256,8 +256,6 @@ object VanillaSaveWriter {
         return bytes
     }
 
-    private fun shipDisplayText(player: Ship) = player.type.shipTitle
-
     /**
      * Whether there is an event ship (mu) and the encounter: the ship event's seed, the surrender,
      * escape, destroyed, dead crew, got away and last event ids, whether
@@ -344,9 +342,8 @@ object VanillaSaveWriter {
 
     private fun writeShip(w: VanillaSaveByteWriter, game: InGameState, ship: Ship) {
         w.string(ship.name)
-        val title = ship.type.shipTitle
         // Vanilla's other ships all have this name
-        w.string(if (ship !== game.player) "should not be seen" else if (title != null) game.translator[title] else ship.name)
+        w.string(if (ship !== game.player) "should not be seen" else ship.displayTitle(game.translator))
         w.string(ship.type.img)
 
         // Vanilla writes ONE (race, name) pair PER CREW MEMBER (with the
@@ -782,9 +779,16 @@ object VanillaSaveWriter {
         w.int(0) // unknown
 
         if (member.blueprint.name == "crystal") {
-            w.int(0)
-            w.int(0)
-            w.int(0)
+            // CrystalAlien::SaveState (0x479040 in FTL 1.6.14): the Lockdown
+            // charge and its goal, both as writeFloat (seconds * 1000), then a
+            // bool. Vanilla compares charge >= goal for readiness and draws
+            // the crew box's recharge bar as charge / goal, so a zero goal
+            // gives a crystal that never needs to recharge and no bar.
+            val recharge = AbstractCrew.LOCKDOWN_RECHARGE
+            val charge = (recharge - member.lockdownCooldown).coerceIn(0f, recharge)
+            w.int((charge * VanillaSaveFormat.TICKS_PER_SECOND).roundToInt())
+            w.int((recharge * VanillaSaveFormat.TICKS_PER_SECOND).roundToInt())
+            w.bool(false)
         }
     }
 

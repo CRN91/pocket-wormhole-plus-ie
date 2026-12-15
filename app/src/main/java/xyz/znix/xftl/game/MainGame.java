@@ -1,5 +1,7 @@
 package xyz.znix.xftl.game;
 
+import xyz.znix.xftl.crew.CrewPreset;
+import java.util.List;
 import org.jdom2.Document;
 import org.jdom2.JDOMException;
 import org.jdom2.input.SAXBuilder;
@@ -276,18 +278,52 @@ public class MainGame implements Game {
     }
 
     public void startNewGame(@NotNull String shipName, Difficulty difficulty, EditableShip customised, boolean advancedEdition) {
+        startNewGame(shipName, difficulty, customised, advancedEdition, null, null);
+    }
+
+    /**
+     * Start a run. [shipTitle] is the name the player gave the ship in the
+     * hangar, or null to keep the blueprint's. [crew] is the crew from the
+     * hangar's CREW box, or null for a random one.
+     */
+    public void startNewGame(@NotNull String shipName, Difficulty difficulty, EditableShip customised, boolean advancedEdition,
+                             @Nullable String shipTitle, @Nullable List<CrewPreset> crew) {
         // A new run replaces any saved one
         deleteRunSave();
-        InGameState inGameState = new InGameState(this, getGameContent(advancedEdition), shipName, difficulty, customised);
+        InGameState inGameState = new InGameState(this, getGameContent(advancedEdition), shipName, difficulty, customised, crew);
+        inGameState.getPlayer().setCustomTitle(shipTitle);
         setCurrentState(inGameState);
         // Saved right away: otherwise there's no save until the first jump.
         writeRunSave();
     }
 
+    private boolean tutorialRequested = false;
+
+    /**
+     * Start vanilla's tutorial on the tutorial Kestrel. It's not saved, so
+     * any saved run is left alone.
+     */
+    public void startTutorial() {
+        tutorialRequested = true;
+        setCurrentState(new InGameState(this, getGameContent(false), "PLAYER_SHIP_EASY", Difficulty.EASY, null));
+        tutorialRequested = false;
+    }
+
+    /** For InGameState: whether the run being made is the tutorial. */
+    boolean takeTutorialRequest() {
+        boolean requested = tutorialRequested;
+        tutorialRequested = false;
+        return requested;
+    }
+
     public void restartGame() {
         InGameState state = (InGameState) currentState;
+        if (state.tutorial != null) {
+            startTutorial();
+            return;
+        }
         startNewGame(state.getPlayer().getName(), state.getDifficulty(), state.getPlayer().getCustomised(),
-                state.isAdvancedEdition());
+                state.isAdvancedEdition(), state.getPlayer().getCustomTitle(), null);
     }
 
     /**
@@ -518,6 +554,11 @@ public class MainGame implements Game {
         // The game-over window's QUIT button (and Save+Quit) route through
         // here - a run that's already over must not be written back out.
         if (((InGameState) currentState).isRunEnded()) {
+            return;
+        }
+
+        // The tutorial is never saved: it would replace the player's run.
+        if (((InGameState) currentState).tutorial != null) {
             return;
         }
 

@@ -57,6 +57,9 @@ class BeamBlueprint(xml: Element) : AbstractWeaponBlueprint(xml) {
     )
 
     inner class BeamInstance(ship: Ship) : AbstractWeaponInstance(this, ship) {
+        /** Crew this shot has killed, for ACH_SLUG_BIO. */
+        private var crewKilledThisShot = 0
+
         override val isFiring: Boolean get() = target != null && isPowered
         private val firingTime: Float get() = max(0f, attackTimer - preFireDuration)
 
@@ -311,6 +314,7 @@ class BeamBlueprint(xml: Element) : AbstractWeaponBlueprint(xml) {
 
                             // The damage number pops up right above where the beam is
                             targetShip.damage(room, roomDamage, pointAtTime(t))
+                            ship.sys.achievementTracker.onBeamHitRoom(ship, room)
                         }
 
                         // Deal crew damage - this is done on entry to a new cell, not only to a new room.
@@ -318,7 +322,12 @@ class BeamBlueprint(xml: Element) : AbstractWeaponBlueprint(xml) {
                         val crew = room.crew.filter { it.findNearestRoomPos().shipPoint posEq tmp }
 
                         for (crewmember in crew) {
+                            val wasAlive = crewmember.health > 0f
                             crewmember.dealDamage(ShipDamage(crewDamage, damage))
+                            if (wasAlive && crewmember.health <= 0f && crewmember.room.ship === targetShip) {
+                                crewKilledThisShot++
+                                ship.sys.achievementTracker.onBeamKills(ship, type.name, crewKilledThisShot)
+                            }
                         }
 
                         // Fires and breaches (the latter is unused in vanilla) also
@@ -440,6 +449,7 @@ class BeamBlueprint(xml: Element) : AbstractWeaponBlueprint(xml) {
 
             firingChainCount = chainCount
             fire()
+            crewKilledThisShot = 0
 
             // Firing from the weapons system drains our cloak, like any
             // other weapon (GitHub issue #54). The hardpoint check inside

@@ -415,10 +415,16 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
     private val shieldTooltip = FixedStandardTooltip(game, "tooltip_shieldDisplay")
     private val evasionTooltip = FixedStandardTooltip(game, "tooltip_evadeDisplay")
     private val oxygenTooltip = FixedStandardTooltip(game, "tooltip_oxygenDisplay")
+    private val reactorTooltip = FixedStandardTooltip(game, "tooltip_powerTotal")
+    private val subsystemsTooltip = FixedStandardTooltip(game, "tooltip_subsystems")
+    private val energyShieldTooltip = FixedStandardTooltip(game, "tooltip_energyShieldDisplay")
 
     private var lastHealth: Int = -1
 
     val isWindowOpen: Boolean get() = currentWindow != null || pauseWindow != null
+
+    /** The open window (event dialogue, ship screen...), for the tutorial. */
+    val openWindow: Window? get() = currentWindow
 
     private val lastResources = ResourceSet()
     private val resourceDeltaAnimations = ArrayList<ResourceDeltaText>()
@@ -1257,6 +1263,10 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
         }
 
         drawSubSystems(gc)
+        subsystemsLabelBox?.let { (lx, ly) ->
+            if (mousePos.x in lx until lx + 130 && mousePos.y in ly + 5..ly + 30)
+                g.tooltip = subsystemsTooltip
+        }
 
         // Draw the buttons last, so they don't disappear for a frame
         // when they're updated.
@@ -1642,12 +1652,16 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
         return Pair(boxX, boxY)
     }
 
+    /** Where the SUBSYSTEMS label was last drawn, for its tooltip. */
+    private var subsystemsLabelBox: Pair<Int, Int>? = null
+
     private fun drawSubSystems(gc: GameContainer) {
         val (boxX, boxY) = computeSubSysBox(gc)
 
         game.getImg("img/box_subsystems4.png").draw(boxX - 6, boxY - 6)
 
         // Draw the subsystems label
+        subsystemsLabelBox = boxX to boxY
         val label = game.translator["subsystems_label"]
         val maxWidth = 150
         if (font.getWidth(label) > maxWidth) {
@@ -1709,6 +1723,11 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
 
                 nextPowerIdx++
             }
+        }
+
+        // Vanilla's reactor tooltip, over the stack of power bars.
+        if (totalPower > 0 && mousePos.x in x - 4..x + 32 && mousePos.y in baseY - spacing * (totalPower - 1) - 2..baseY + barHeight + 2) {
+            g.tooltip = reactorTooltip
         }
 
         while (nextPowerIdx < totalPower) {
@@ -2029,7 +2048,9 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
             shieldsWarning.draw(g)
         }
 
-        if (mousePos.x in 12..128 && mousePos.y in 50..77) {
+        if (ship.superShield != 0 && mousePos.x in 28..128 && mousePos.y in shieldY + 32..shieldY + 44) {
+            g.tooltip = energyShieldTooltip
+        } else if (mousePos.x in 12..128 && mousePos.y in 50..77) {
             g.tooltip = shieldTooltip
         }
 
@@ -2259,24 +2280,38 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
 
         val drawSkills = crew == skillsHoveredCrew
 
+        // A crewmember with a power (Crystal Lockdown) gets a wider box in
+        // vanilla: its outline starts 4px further left, and a 2px divider at
+        // x+4 walls off a compartment for the recharge bar (measured on FTL
+        // 1.6.14 at 1280x720). Everything right of the divider is unchanged.
+        val powerSlot = crew.lockdownCapable
+        val left = if (powerSlot) x - POWER_SLOT_EXTRA else x
+        val extra = x - left
+
         if (!drawSkills) {
             // Draw the semi-transparent background
             g.colour = Colour(colour.r, colour.g, colour.b, CREW_BOX_BG_ALPHA)
-            g.fillRect(x.f, y.f, CREW_BOX_WIDTH.f, CREW_BOX_HEIGHT.f)
+            g.fillRect(left.f, y.f, (CREW_BOX_WIDTH + extra).f, CREW_BOX_HEIGHT.f)
 
             // Draw the solid outline, via two unfilled rectangles.
             g.colour = colour
-            g.drawRect(x.f, y.f, CREW_BOX_WIDTH - 1f, CREW_BOX_HEIGHT - 1f)
-            g.drawRect(x + 1f, y + 1f, CREW_BOX_WIDTH - 3f, CREW_BOX_HEIGHT - 3f)
+            g.drawRect(left.f, y.f, CREW_BOX_WIDTH + extra - 1f, CREW_BOX_HEIGHT - 1f)
+            g.drawRect(left + 1f, y + 1f, CREW_BOX_WIDTH + extra - 3f, CREW_BOX_HEIGHT - 3f)
+            if (powerSlot)
+                g.fillRect(x + 4f, y.f, 2f, CREW_BOX_HEIGHT.f)
 
             // Vanilla shows which skill a crewmember is currently gaining
             // experience in: the skill's icon, tinted green, with an up
             // arrow beside it - drawn to the right of their crew box. The
             // hovered crewmember's expanded skill panel already shows all
             // the skills, so skip the indicator there.
+            // Touch: the LOCKDOWN button sits right of the box (below), so
+            // the training indicator moves past it instead of under it.
+            val lockdownButton = PlatformSpecific.INSTANCE.isTouchUi && crew in selectedCrew && crew.lockdownCapable
             val trainedSkill = crew.lastTrainedSkill
             if (trainedSkill != null) {
-                val iconX = x + CREW_BOX_WIDTH + 1
+                val buttonWidth = if (lockdownButton) game.getImg("img/ipad/people/crystal_button_on.png").width + 4 else 0
+                val iconX = x + CREW_BOX_WIDTH + 1 + buttonWidth
                 val icon = game.getImg(trainedSkill.iconPath)
                 icon.draw(iconX.f, y.f, SYS_ENERGY_ACTIVE)
 
@@ -2296,7 +2331,7 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
             // Touch: the square LOCKDOWN button beside the box of every
             // selected crystal (the iPad port's own art; its hotkey label
             // P matches our crew_lockdown hotkey). Lit only when usable.
-            if (PlatformSpecific.INSTANCE.isTouchUi && crew in selectedCrew && crew.lockdownCapable) {
+            if (lockdownButton) {
                 val usable = crew.lockdownReady && crew.playerControllable
                 val img = game.getImg(
                     if (usable) "img/ipad/people/crystal_button_on.png"
@@ -2312,14 +2347,16 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
         } else {
             // Draw the semi-transparent background
             g.colour = Colour(colour.r, colour.g, colour.b, 0.25f)
-            g.fillRect(x.f, y.f, 89f, CREW_BOX_HEIGHT.f)
+            g.fillRect(left.f, y.f, 89f + extra, CREW_BOX_HEIGHT.f)
             g.fillRect(x + 89f, y.f, 80f, 146f)
 
             // Draw the outline, which we do with line drawing by rectangles.
             g.colour = colour
-            g.fillRect(x.f, y.f, 2f, CREW_BOX_HEIGHT.f)
-            g.fillRect(x.f, y.f, 169f, 2f)
-            g.fillRect(x.f, y + 25f, 91f, 2f)
+            g.fillRect(left.f, y.f, 2f, CREW_BOX_HEIGHT.f)
+            g.fillRect(left.f, y.f, 169f + extra, 2f)
+            g.fillRect(left.f, y + 25f, 91f + extra, 2f)
+            if (powerSlot)
+                g.fillRect(x + 4f, y.f, 2f, CREW_BOX_HEIGHT.f)
             g.fillRect(x + 89f, y + 27f, 2f, 119f)
             g.fillRect(x + 167f, y.f, 2f, 146f)
             g.fillRect(x + 91f, y + 144f, 76f, 2f)
@@ -2332,10 +2369,10 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
             drawSkillBar(g, x + 93, y, crew, Skill.COMBAT)
         }
 
-        // A crewmember with a power (Crystal Lockdown) shows how far it has
-        // recharged: vanilla's crew box (00516aa0 in FTL 1.6.14) draws a
-        // 4px bar on its left edge that fills upwards, in (133, 231, 237).
-        if (crew.lockdownCapable) {
+        // The power's recharge: vanilla's crew box (00516aa0 in FTL 1.6.14)
+        // draws a 4px bar in that compartment that fills upwards as
+        // charge / goal (CrystalAlien's powerCooldown), in (133, 231, 237).
+        if (powerSlot) {
             val charged = 1f - (crew.lockdownCooldown / AbstractCrew.LOCKDOWN_RECHARGE).coerceIn(0f, 1f)
             val fill = (charged * (CREW_BOX_HEIGHT - 6)).toInt()
             if (fill > 0) {
@@ -2642,6 +2679,11 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
         // This uses the pause window slot, so it doesn't dismiss
         // a regular window, such as the dialogue or game-over windows.
         pauseWindow = OptionsWindow(game) { showPauseWindow() }
+    }
+
+    /** The pause menu's CONTROLS: the hotkeys, back to the pause menu when closed. */
+    fun showControlsWindow() {
+        pauseWindow = HotkeysWindow(game) { showPauseWindow() }
     }
 
     fun showKeybindWindow() {
@@ -3475,6 +3517,7 @@ class PlayerShipUI(val ship: Ship, private val game: InGameState) {
         private const val CREW_BOX_SPACING = 30
 
         private val LOCKDOWN_CHARGE_COLOUR = Colour(133, 231, 237)
+        private const val POWER_SLOT_EXTRA = 4
     }
 }
 

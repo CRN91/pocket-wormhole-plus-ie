@@ -172,6 +172,13 @@ public class InGameState extends MainGame.GameState {
      */
     public final Map<String, Integer> vanillaStateVars = new HashMap<>();
 
+    /** Earns achievements (and ship layouts) during the run. */
+    public final AchievementTracker achievementTracker = new AchievementTracker(this);
+
+    /** The tutorial, when this run is one (see [MainGame.startTutorial]). */
+    @Nullable
+    public Tutorial tutorial;
+
     // Used for animation rendering only
     private float renderingDeltaTime;
 
@@ -206,6 +213,15 @@ public class InGameState extends MainGame.GameState {
     private final List<Hotkey> queuedHotkeys = Collections.synchronizedList(new ArrayList<>());
 
     public InGameState(MainGame mainGame, GameContent content, String playerShipName, Difficulty difficulty, EditableShip customised) {
+        this(mainGame, content, playerShipName, difficulty, customised, null);
+    }
+
+    /**
+     * Start a run. [startingCrew] is the crew named in the hangar's CREW
+     * box, in the blueprint's crew order, or null for a random crew.
+     */
+    public InGameState(MainGame mainGame, GameContent content, String playerShipName, Difficulty difficulty,
+                       EditableShip customised, @Nullable List<CrewPreset> startingCrew) {
         this(mainGame, content);
         this.difficulty = difficulty;
 
@@ -223,7 +239,7 @@ public class InGameState extends MainGame.GameState {
 
         // Do this after setting the initial beacon, since the ship reads the current
         // beacon when calculating its power values.
-        createNewPlayerShip(playerShipName, customised);
+        createNewPlayerShip(playerShipName, customised, startingCrew);
 
         // Don't create PlayerShipUI in automated tests
         if (mainGame != null) {
@@ -236,8 +252,14 @@ public class InGameState extends MainGame.GameState {
         // The first run of a profile gets the vanilla tip appended to the
         // intro dialogue's text (issue #58) - it teaches how to open the
         // in-game menu, and vanilla renders it inside that dialogue.
+        // The tutorial starts with its own event instead of the sector's.
+        if (mainGame != null && mainGame.takeTutorialRequest()) {
+            tutorial = new Tutorial(this);
+            currentBeacon.setEvent(eventManager.get("TUTORIAL_START").resolve());
+        }
+
         String firstRunTip = null;
-        if (mainGame != null && !mainGame.getProfile().getFirstRunTipShown()) {
+        if (tutorial == null && mainGame != null && !mainGame.getProfile().getFirstRunTipShown()) {
             firstRunTip = getTranslator().get(PlatformSpecific.INSTANCE.isTouchUi()
                     ? "first_run_tip_ipad" : "first_run_tip_pc");
             mainGame.getProfile().markFirstRunTipShown();
@@ -399,8 +421,12 @@ public class InGameState extends MainGame.GameState {
         currentBeacon.setVisited(true);
         int beaconId = beaconOrder.indexOf(currentBeacon);
 
-        createNewPlayerShip(data.getBlueprintName(), null);
+        createNewPlayerShip(data.getBlueprintName(), null, null);
         player = applyVanillaShip(data, data.getShip());
+        // Vanilla saves the ship's name, renamed in its hangar or not.
+        String vanillaTitle = data.getShipName();
+        if (!vanillaTitle.isEmpty() && !vanillaTitle.equals(player.displayTitle(getTranslator())))
+            player.setCustomTitle(vanillaTitle);
         // Building the ship counts its starting crew as hired: the save's own
         // count already does.
         scoreCrewHired = data.getScoreCrewHired();
@@ -595,6 +621,13 @@ public class InGameState extends MainGame.GameState {
         crewElem.setAttribute("action", "IDLE");
         if (vc.getStunTicks() > 0) {
             crewElem.setAttribute("stun", Float.toString(vc.getStunTicks() / VanillaSaveFormat.TICKS_PER_SECOND));
+        }
+        // A crystal's Lockdown recharge: vanilla counts the charge up to its
+        // goal (50 s), we count the time left down to 0. A goal of 0 (older
+        // PW+ exports) can't be trusted, so that crystal starts ready.
+        if (vc.getLockdownGoalTicks() > 0 && vc.getLockdownChargeTicks() < vc.getLockdownGoalTicks()) {
+            float left = (vc.getLockdownGoalTicks() - vc.getLockdownChargeTicks()) / VanillaSaveFormat.TICKS_PER_SECOND;
+            crewElem.setAttribute("lockdownCooldown", Float.toString(Math.min(left, AbstractCrew.LOCKDOWN_RECHARGE)));
         }
         crewElem.setAttribute("selectedName", vc.getName());
         crewElem.setAttribute("colour", Integer.toString(vc.getColour()));
@@ -1183,15 +1216,22 @@ public class InGameState extends MainGame.GameState {
         // Our resource context is owned by the game data, so we don't need to free it here.
     }
 
-    private void createNewPlayerShip(String shipName, EditableShip customised) {
+    private void createNewPlayerShip(String shipName, EditableShip customised, @Nullable List<CrewPreset> startingCrew) {
         ShipBlueprint blueprint = blueprintManager.getShip(shipName);
         player = new Ship(blueprint, this, customised, null, null);
         player.loadDefaultContents();
 
+        int crewIndex = 0;
         for (ShipBlueprint.InitialCrewSpec spec : blueprint.getInitialCrew()) {
             CrewBlueprint race = (CrewBlueprint) blueprintManager.get(spec.getRace());
             for (int i = 0; i < spec.getAmount(); i++) {
-                LivingCrewInfo info = LivingCrewInfo.generateRandom(race, this);
+                // The hangar's crew, if it was for this race.
+                CrewPreset preset = startingCrew != null && crewIndex < startingCrew.size()
+                        ? startingCrew.get(crewIndex) : null;
+                crewIndex++;
+                LivingCrewInfo info = preset != null && preset.getRace().equals(race.getName())
+                        ? new LivingCrewInfo(this, race, preset.getName(), preset.getColour())
+                        : LivingCrewInfo.generateRandom(race, this);
                 player.addCrewMember(info, true, false);
                 scoreCrewHired++;
             }
@@ -1303,8 +1343,12 @@ public class InGameState extends MainGame.GameState {
             if (playerJumpOut == 0 && jumpOutTarget != null) {
                 Beacon target = jumpOutTarget;
                 jumpOutTarget = null;
+                boolean newSector = currentBeacon.getSector() != target.getSector();
                 setCurrentBeacon(target);
                 leaveCrewLostInJump();
+                achievementTracker.onArrived(target, newSector);
+                if (tutorial != null)
+                    tutorial.onArrived();
 
                 // Auto-save on arrival (after the beacon change has fully
                 // resolved), so a force-close can only cost the player the
@@ -1397,6 +1441,9 @@ public class InGameState extends MainGame.GameState {
             shipUI.escapePressed();
         }
 
+        if (tutorial != null)
+            tutorial.update(in.getMouseX(), in.getMouseY());
+
         boolean rightClicked = false;
 
         for (int i = 0; i < 3; i++) {
@@ -1421,10 +1468,14 @@ public class InGameState extends MainGame.GameState {
                     pressConsumedUi = false;
                 }
 
-                shipUI.mouseClick(i, in.getMouseX(), in.getMouseY(), playerShipOffset);
+                // The tutorial's CONTINUE button is over everything.
+                boolean tutorialClick = i == Input.MOUSE_LEFT_BUTTON && tutorial != null
+                        && tutorial.mouseClick(in.getMouseX(), in.getMouseY());
+                if (!tutorialClick)
+                    shipUI.mouseClick(i, in.getMouseX(), in.getMouseY(), playerShipOffset);
 
                 if (i == Input.MOUSE_LEFT_BUTTON) {
-                    pressConsumedUi = shipUI.getLastClickConsumedUi();
+                    pressConsumedUi = tutorialClick || shipUI.getLastClickConsumedUi();
                 }
             } else if (prev && !now) {
                 shipUI.mouseUp(i, in.getMouseX(), in.getMouseY(), playerShipOffset);
@@ -1701,6 +1752,10 @@ public class InGameState extends MainGame.GameState {
 
         shipUI.renderMenus(container, g);
 
+        achievementTracker.render(g);
+        if (tutorial != null)
+            tutorial.render(g);
+
         if (debugConsoleVisible) {
             g.setTooltip(null);
             getDebugConsole().render(container, g);
@@ -1794,6 +1849,9 @@ public class InGameState extends MainGame.GameState {
         player.update(dt);
 
         updatePlayerCrew();
+
+        if (!runEnded)
+            achievementTracker.update(dt);
 
         checkForGameOver();
 
@@ -2338,6 +2396,7 @@ public class InGameState extends MainGame.GameState {
                 Event event = eventManager.get("BOSS_AUTOMATED").resolve();
                 showEventDialogue(event, Random.Default.nextInt());
             } else {
+                achievementTracker.onEnemyCrewKilled();
                 boolean deadCrewDialogueShown = false;
                 if (enemy.getSpec() != null) {
                     IEvent event = enemy.getSpec().getDeadCrew();
@@ -2895,15 +2954,18 @@ public class InGameState extends MainGame.GameState {
 
         runEnded = true;
 
-        // Count it in the profile's stats (vanilla's stats screen).
-        if (mainGame != null && player != null) {
-            GameText title = player.getType().getShipTitle();
-            String shipName = title != null ? getTranslator().get(title) : player.getName();
+        if (victory)
+            achievementTracker.onVictory();
+
+        // Count it in the profile's stats (vanilla's stats screen) - not the tutorial.
+        if (mainGame != null && player != null && tutorial == null) {
+            String shipName = player.displayTitle(getTranslator());
             mainGame.getProfile().recordRun(new RunRecord(
                     shipName, player.getName(), getFinalScore(),
                     currentBeacon.getSector().getSectorNumber() + 1, victory, difficulty,
                     enableAdvancedEdition, scoreShipsDefeated, scoreBeaconsVisited, scoreScrapCollected, scoreCrewHired
             ));
+            achievementTracker.onRunRecorded();
         }
 
         if (mainGame != null) {
@@ -3129,6 +3191,10 @@ public class InGameState extends MainGame.GameState {
      * anchor, so screen positions convert with (mouse - offset) / scale
      * - see {@link #convertScreenToPlayerShip(Point)}.
      */
+    public IPoint getPlayerShipOffset() {
+        return playerShipOffset;
+    }
+
     public float getPlayerShipRenderScale() {
         return isTouchTargeting() ? TARGETING_SHIP_SCALE : 1f;
     }

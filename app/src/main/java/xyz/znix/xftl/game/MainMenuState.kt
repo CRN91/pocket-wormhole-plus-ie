@@ -26,8 +26,8 @@ import xyz.znix.xftl.Translator
  *
  * Vanilla-look layout: the logo in the top-right and a column of menu
  * buttons under it, right-aligned. 'Continue' is greyed out without a
- * saved run to resume; STATS opens the [ProfilePanel]; the screens we
- * don't implement yet (tutorial, credits) are greyed out.
+ * saved run to resume; STATS opens the [ProfilePanel]; CREDITS scrolls the
+ * credits roll ([MenuCredits]); TUTORIAL starts [Tutorial].
  */
 class MainMenuState(private val main: MainGame, private val datafile: Datafile) : MainGame.GameState() {
     private val resourceContext = ResourceContext()
@@ -64,6 +64,17 @@ class MainMenuState(private val main: MainGame, private val datafile: Datafile) 
 
     private var profilePanel: ProfilePanel? = null
 
+    private var credits: MenuCredits? = null
+
+    private fun openCredits() {
+        fun font(name: String, scale: Float) = getFont(name).also { it.scale = scale }
+        val roll = buildCreditsRoll(
+            { main.gameContent.translator.translations[it] }, datafile,
+            font("HL2", 2f), font("HL1", 2f), font("HL1", 1.5f)
+        )
+        credits = MenuCredits(getImg("img/stars/bg_dullstars2.png"), roll) { credits = null }
+    }
+
     init {
         var y = firstButtonY
 
@@ -81,6 +92,8 @@ class MainMenuState(private val main: MainGame, private val datafile: Datafile) 
             val action: (() -> Unit)? = when (name) {
                 "stats" -> ({ openProfilePanel() })
                 "options" -> ({ openSettingsPanel() })
+                "credits" -> ({ openCredits() })
+                "tutorial" -> ({ main.startTutorial() })
                 else -> null
             }
             buttons.add(makeButton(name, y, action))
@@ -99,6 +112,7 @@ class MainMenuState(private val main: MainGame, private val datafile: Datafile) 
         mouseY = container.input.mouseY
 
         profilePanel?.update()
+        credits?.update(delta)
 
         // Play the title music. Switching is a one-off, but the streaming
         // refills need pumping every frame like InGameState does.
@@ -123,6 +137,11 @@ class MainMenuState(private val main: MainGame, private val datafile: Datafile) 
     }
 
     override fun render(container: GameContainer, g: Graphics) {
+        credits?.let {
+            it.draw(g)
+            return
+        }
+
         background.draw(0f, 0f)
         logo.draw(LOGO_X.f, LOGO_Y.f)
 
@@ -234,6 +253,11 @@ class MainMenuState(private val main: MainGame, private val datafile: Datafile) 
     }
 
     override fun mouseClicked(button: Int, x: Int, y: Int, clickCount: Int) {
+        credits?.let {
+            it.mouseClicked()
+            return
+        }
+
         // The confirmation box is modal.
         confirmNewGame?.let {
             it.mouseClicked(button)
@@ -289,6 +313,10 @@ class MainMenuState(private val main: MainGame, private val datafile: Datafile) 
 
     override fun keyPressed(key: Int, c: Char) {
         if (key != Input.KEY_ESCAPE) return
+        credits?.let {
+            it.escapePressed()
+            return
+        }
         settingsPanel?.let {
             it.escapePressed()
             return
